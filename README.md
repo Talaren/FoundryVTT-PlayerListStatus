@@ -26,6 +26,8 @@ Allow modules to show text or icon in the player list.
 
 All registered keys, including `afk`, display their own text or icon. Foundry manages the online dot and the automatic `idle` class. Manual AFK stays visible when Foundry refreshes latency or detects activity.
 
+Text and emoji statuses appear on a light background with a dark outline. Custom HTML templates keep their own styling. The player list stays at full opacity while a status is visible, including in the expanded offline list. Once the last visible status disappears, Foundry resumes the user's configured fading behavior.
+
 Use `PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS` to place a status before the CSS online dot. The module uses flex ordering, so the dot keeps its original color and border.
 
 # Include as a dependency in your manifest
@@ -41,7 +43,7 @@ Use `PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS` to place a status before the CSS
         "type": "module",
         "manifest": "https://github.com/Talaren/FoundryVTT-PlayerListStatus/releases/latest/download/module.json",
         "compatibility": {
-          "verified": "5.0.1"
+          "verified": "5.1.0"
         }
       }
     ]

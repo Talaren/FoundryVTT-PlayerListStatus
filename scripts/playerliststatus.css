@@ -1,0 +1,23 @@
+/* Keep the list at full opacity only while a status is in an open section. */
+#players.faded-ui:has(#players-active [data-player-list-status]:not(:empty)),
+#players.faded-ui.expanded:has(#players-inactive [data-player-list-status]:not(:empty)) {
+    --ui-fade-opacity: 1;
+    --ui-fade-delay: 0ms;
+    --ui-fade-duration: 0ms;
+}
+
+/* Give text and emoji a stable background. HTML templates own their styling. */
+#players [data-player-list-status]:not(:empty):not(:has(> *)) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    min-height: 20px;
+    padding: 0 2px;
+    border-radius: 6px;
+    background: #fff;
+    color: #172033;
+    box-shadow: 0 0 0 1px rgb(16 22 33 / 75%);
+    font-size: var(--font-size-14, 14px);
+    line-height: 1;
+}

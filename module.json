@@ -12,7 +12,10 @@
 			}
 		}
 	],
-	"version": "5.0.1",
+	"version": "5.1.0",
+	"styles": [
+		"scripts/playerliststatus.css"
+	],
 	"esmodules": [
 		"scripts/playerliststatus.js"
 	],
