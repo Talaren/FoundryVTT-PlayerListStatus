@@ -34,6 +34,11 @@
 
 ## Commit & Pull Request Guidelines
 - Commits: clear, imperative subject (e.g., "Add AFK position width calc").
+- Sign every commit, including amended commits, with an SSH key registered on GitHub as a signing key.
+- Configure each clone with `git config --local gpg.format ssh` and `git config --local commit.gpgSign true`.
+- Select the signing key with `git config --local user.signingKey "key::$PUBLIC_KEY"`, where `PUBLIC_KEY` holds the matching public key from `ssh-add -L`. Keep the private key in the SSH agent.
+- Run `git verify-commit HEAD` after each commit using a trusted `gpg.ssh.allowedSignersFile`. Resolve signing or verification failures before pushing. Never bypass signing with `--no-gpg-sign`.
+- After pushing, confirm that GitHub marks each new commit as **Verified**.
 - PRs: include purpose, summary of changes, before/after screenshots or short GIF for UI, and references to issues.
 - Versioning: bump `version` in `module.json` when behavior/APIs change; update `compatibility` if applicable.
 - Keep `README.md` API examples in sync with code.
