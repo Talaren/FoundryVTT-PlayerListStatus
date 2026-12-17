@@ -16,22 +16,17 @@ Allow modules to show text or icon in the player list.
 * [API](#api)
   + [on](#gameplayerliststatuson)
   + [off](#gameplayerliststatusoff)
+  + [setStatus](#gameplayerliststatussetstatus)
   + [status](#gameplayerliststatusstatus)
   + [changeValue](#gameplayerliststatuschangevalue)
   + [changePosition](#gameplayerliststatuschangeposition)
-  + [removeKey](#gameplayerliststatusremovekey)
+  + [removeKey](#registerremovekey)
 
-## Foundry V13 Behavior
+## Player list behavior in Foundry V13 and V14
 
-- AFK handling: When the registered key name is "afk" (case-insensitive), the module does not render an icon/text in the list on V13. Instead, it mirrors the state by toggling the CSS class `idle` on the corresponding `<li class="player">` element, aligning with Foundry’s built-in Users view behavior.
-- Other keys: All non-"afk" keys render as usual at the configured position.
-- Online indicator: In V13 the online dot is provided via CSS `li.player::before` using `var(--player-color)`/`var(--player-border)`. Inserting content at `BEFORE_ONLINE_STATUS` positions your element at the start of the row and does not replace the dot.
-- Version detection: Extracts the first numeric sequence from `game.version` or `game.release.version` to determine the major version (e.g., `13` from `13.348`).
+All registered keys, including `afk`, display their own text or icon. Foundry manages the online dot and the automatic `idle` class. Manual AFK stays visible when Foundry refreshes latency or detects activity.
 
-## Deprecation
-
-- POSITIONS.BEFORE_ONLINE_STATUS: Deprecated for Foundry V13+. The online status dot is rendered via CSS `::before`, so third‑party content cannot be positioned visually before it. Use `BEFORE_PLAYERNAME` or `AFTER_PLAYERNAME` instead. A console warning is emitted when registering a key with this position; the constant may be removed in a future release.
-
+Use `PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS` to place a status before the CSS online dot. The module uses flex ordering, so the dot keeps its original color and border.
 
 # Include as a dependency in your manifest
 
@@ -46,7 +41,7 @@ Allow modules to show text or icon in the player list.
         "type": "module",
         "manifest": "https://github.com/Talaren/FoundryVTT-PlayerListStatus/releases/latest/download/module.json",
         "compatibility": {
-          "verified": "3.1.2"
+          "verified": "5.0.1"
         }
       }
     ]
@@ -74,7 +69,7 @@ Hooks.once('playerListStatusInit', function(register) {
 
 ### options
 
-resetFlags: After Login or Reload should the active flags reset to inactive?
+resetFlags: Temporary statuses (default `true`) are hidden for disconnected users and cleared on login or reload. Set this to `false` for persistent statuses such as manual AFK.
 
 override: When the key is set from another module override the setting?
 
@@ -82,11 +77,11 @@ position: where should the text shown, default is after username.
 
 <details><summary>position</summary>
 
-`game.playerListStatus.positions.beforeOnlineStatus`
+`PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS`
 
-`game.playerListStatus.positions.beforePlayername`
+`PLAYERLIST.POSITIONS.BEFORE_PLAYERNAME`
 
-`game.playerListStatus.positions.afterPlayername`
+`PLAYERLIST.POSITIONS.AFTER_PLAYERNAME`
 </details>
 
 ```js
@@ -111,7 +106,7 @@ Set the flag and show the key
 
 key: `string` the registered key
 
-id: (optional) `string` a user id
+user: (optional) a Foundry `User` document, defaulting to `game.user`
 </details>
 
 
@@ -123,18 +118,24 @@ Remove the flag and hide the key
 
 key: `string` the registered key
 
-id: (optional) `string` a user id
+user: (optional) a Foundry `User` document, defaulting to `game.user`
 </details>
 
 
+### game.playerListStatus.setStatus
+
+Use `await game.playerListStatus.setStatus(key, active, user)` when the result matters. The optional user defaults to `game.user`. The promise resolves to `true` if the requested state is present after the update. A rejected write or a veto that prevents the change returns `false`.
+
+The synchronous `on` and `off` methods still report whether a request was queued.
+
 ### game.playerListStatus.status
-Return the status from the key.
+Return the current status, including queued local changes. After the queue settles this reflects the stored User flags.
 
 <details><summary>parameters</summary>
 
 key: `string` the registered key
 
-id: (optional) `string` a user id
+user: (optional) a Foundry `User` document, defaulting to `game.user`
 
 return: `boolean` is key active?
 </details>
@@ -142,7 +143,7 @@ return: `boolean` is key active?
 
 ### game.playerListStatus.changeValue
 
-Change the element to show
+Change the element without activating an inactive status. HTML elements are local templates. Call this method on each client that should display the new template. The list refreshes immediately, including for remote users.
 
 <details><summary>parameters</summary>
 
@@ -162,7 +163,7 @@ element: `string` or `HTMLElement` the element to show
 		},
 		type: String,
 		default: "🗨️",
-		onChange: setting => game.playerListStatus.changeValue("afk", setting)
+		onChange: setting => game.playerListStatus.changeValue("typing", setting)
 	});
 
 ```
@@ -176,28 +177,14 @@ Change the key position.
 
 key: `string` the registered key
 
-element: `game.playerListStatus.positions` the position to show the key
+position: one of the symbols in `PLAYERLIST.POSITIONS`
 </details>
 
 ```js
-	game.settings.register(moduleName, "afkIconPosition", {
-		name: game.i18n.localize("PLAYER-STATUS.afk.iconPosition"),
-		scope: 'world',
-		config: true,
-		choices: {
-            PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS: game.i18n.localize("PLAYER-STATUS.iconPosition.beforeOnline"),
-            PLAYERLIST.POSITIONS.BEFORE_PLAYERNAME: game.i18n.localize("PLAYER-STATUS.iconPosition.afterOnline"),
-            PLAYERLIST.POSITIONS.AFTER_PLAYERNAME: game.i18n.localize("PLAYER-STATUS.iconPosition.afterName")
-		},
-		type: Symbol,
-		default: PLAYERLIST.POSITIONS.AFTER_PLAYERNAME,
-		onChange: setting => game.playerListStatus.changePosition("afk", setting)
-	});
-
+game.playerListStatus.changePosition("afk", PLAYERLIST.POSITIONS.BEFORE_PLAYERNAME);
 ```
 
-
-### game.playerListStatus.removeKey
+### register.removeKey
 
 Remove a key
 

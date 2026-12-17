@@ -6,7 +6,6 @@ export default class PlayerListRegistry {
         resetFlags: true, override: false, position: PLAYERLIST.POSITIONS.AFTER_PLAYERNAME
     }
     #toReset = new Set();
-    static #warnedDeprecatedBeforeOnline = false;
 
     /**
      * register a key for use
@@ -41,10 +40,6 @@ export default class PlayerListRegistry {
             console.error("invalid position");
             return false;
         }
-        if (options.position === PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS && !PlayerListRegistry.#warnedDeprecatedBeforeOnline) {
-            console.warn(PLAYERLIST.WARN_BEFORE_ONLINE_STATUS);
-            PlayerListRegistry.#warnedDeprecatedBeforeOnline = true;
-        }
         if (!options.override && this.#registeredKeys.has(key)) {
             console.warn("Key is set, but not override is not set");
             return false;
@@ -52,6 +47,8 @@ export default class PlayerListRegistry {
         this.#registeredKeys.set(key, {value: element, position: options.position});
         if (options.resetFlags) {
             this.#toReset.add(key);
+        } else {
+            this.#toReset.delete(key);
         }
         return true;
     }
@@ -64,6 +61,7 @@ export default class PlayerListRegistry {
      */
     removeKey(key) {
         this.#registeredKeys.delete(key);
+        this.#toReset.delete(key);
     }
 
     /**

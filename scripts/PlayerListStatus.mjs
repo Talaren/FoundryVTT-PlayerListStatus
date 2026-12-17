@@ -1,362 +1,184 @@
 /** @module PlayerListStatus */
 
+import {POSITIONS} from "./PlayerListPositions.mjs";
 import PlayerListRegistry from "./PlayerListRegistry.mjs";
 
+const positions = Object.values(POSITIONS);
+
 export default class PlayerListStatus {
-
     #moduleName = "playerListStatus";
-    #registry = new PlayerListRegistry();
-    #warnedBeforeOnlineV13 = false;
+    #registry;
+    #pending = new WeakMap();
 
-    /**
-     *
-     * @param {PlayerListRegistry} registry the registry
-     * @private constructor
-     */
-    constructor(registry) {
-        if (typeof registry === "undefined") {
-            return;
-        }
+    constructor(registry = new PlayerListRegistry()) {
         this.#registry = registry;
-        for (let key of this.#registry.getToReset()) {
-            this.off(key);
+        const reset = new Set(registry.getToReset());
+        for (const [key, entry] of registry.getKeys()) {
+            if (!this.status(key)) continue;
+            if (reset.has(key)) this.off(key);
+            // A world setting may have changed while this user was offline.
+            else if (!this.#hasFlag(game.user, entry.position, key)) this.on(key);
         }
     }
 
-    /**
-     * Determine the running Foundry major version.
-     * Extracts the first numeric sequence from `game.version` or
-     * `game.release.version` to avoid parseInt quirks with prefixes/suffixes.
-     * @returns {number}
-     */
-    #getMajorVersion() {
-        try {
-            const versionStr = game?.version ?? game?.release?.version ?? "";
-            const match = versionStr.match(/\d+/);
-            const v = match ? parseInt(match[0], 10) : 0;
-            return Number.isNaN(v) ? 0 : v;
-        } catch (e) {
-            return 0;
-        }
+    #hasFlag(user, position, key) {
+        return Object.hasOwn(user.getFlag(this.#moduleName, position.description) ?? {}, key);
     }
 
-    /**
-     * Show the key
-     * optional set the user
-     *
-     * @param {string} key the key
-     * @param {User} user the user
-     * @returns {boolean} was successful?
-     */
+    /** Queue a status change and report whether the request was accepted. */
     on(key, user = game.user) {
-        if (!this.#registry.getKeys().has(key)) {
-            console.error("Register Key for on!");
-            return false;
-        }
-        if (typeof user !== "undefined") {
-            let elementList = new Map();
-            elementList.set(key, this.#registry.getKeys().get(key).value);
-            this.#setFlag(key, user, elementList);
-            return true;
-        }
-        return false;
+        return Boolean(this.#setActive(key, user, true));
     }
 
-    /**
-     * Hide the key
-     * optional set the user
-     *
-     * @param {string} key the key
-     * @param {User} user the user
-     * @returns {boolean}
-     */
     off(key, user = game.user) {
-        if (!this.#registry.getKeys().has(key)) {
-            console.error("Register Key for on!");
-            return false;
-        }
-        if (typeof user !== "undefined") {
-            this.#removeFlag(key, user);
-            return true;
-        }
-        return false;
+        return Boolean(this.#setActive(key, user, false));
     }
 
-    /**
-     * Get the status from the key
-     *
-     * @param {string} key the key
-     * @param {User} user the user
-     * @returns {boolean}
-     */
+    /** Resolve after Foundry has applied or rejected the requested state. */
+    async setStatus(key, active, user = game.user) {
+        return this.#setActive(key, user, active);
+    }
+
+    #storedStatus(key, user) {
+        return positions.some(position => this.#hasFlag(user, position, key));
+    }
+
+    /** Include local changes awaiting acknowledgement from Foundry. */
     status(key, user = game.user) {
-        if (!this.#registry.getKeys().has(key)) {
-            console.error("Register Key for status!");
-            return false;
-        }
-        let flags = user.getFlag(this.#moduleName, this.#registry.getKeys().get(key).position.description);
-        if (typeof flags == 'undefined') {
-            return false
-        }
-        return new Map(Object.entries(flags)).has(key);
+        if (!this.isRegistered(key) || !user) return false;
+        return this.#pending.get(user)?.get(key)?.active
+            ?? this.#storedStatus(key, user);
     }
 
-    /**
-     * Is the key active?
-     *
-     * @param {string} key the key
-     * @returns {boolean} is active?
-     */
-    // noinspection JSUnusedGlobalSymbols
     isRegistered(key) {
         return this.#registry.getKeys().has(key);
     }
 
-    /**
-     * Change the showed value from key
-     *
-     * @param {string} key the key
-     * @param {string|HTMLElement} element element to show
-     */
     changeValue(key, element) {
-        this.#registry.getKeys().get(key).value = element;
-        this.on(key);
+        const entry = this.#registry.getKeys().get(key);
+        if (!entry) return;
+        const wasTemplate = entry.value instanceof HTMLElement;
+        if (!wasTemplate && entry.value === element) return;
+        entry.value = element;
+        // All clients store the same boolean for a DOM template. Replacing it
+        // won't produce a document update, even for an active remote user.
+        if (wasTemplate) {
+            ui.players?.render();
+            if (element instanceof HTMLElement) return;
+        }
+        if (this.status(key)) this.on(key);
     }
 
-    /**
-     * Change the showed position
-     *
-     * @param {string} key the key
-     * @param {Object} position the show position values get from this.
-     */
-    changePosition(key, position = PLAYERLIST.POSITIONS.AFTER_PLAYERNAME) {
-        let active = this.status(key);
-        this.off(key);
-        this.#registry.getKeys().get(key).position = position;
+    changePosition(key, position = POSITIONS.AFTER_PLAYERNAME) {
+        const entry = this.#registry.getKeys().get(key);
+        if (!entry || entry.position === position || !positions.includes(position)) return;
+        entry.position = position;
+        if (this.status(key)) this.on(key);
+    }
+
+    // Foundry diffs writes against the last acknowledged document. A quick on/off
+    // pair must finish in order or the server may never receive the second change.
+    #setActive(key, user, active) {
+        const entry = this.#registry.getKeys().get(key);
+        if (!entry || !user || typeof active !== "boolean") return false;
+        if (!this.#pending.has(user)) this.#pending.set(user, new Map());
+        const pending = this.#pending.get(user);
+        const previous = pending.get(key);
+        const update = {active};
+        const {position, value} = entry;
+        update.done = (previous?.done ?? Promise.resolve())
+            .then(() => this.#writeFlag(user, key, active, position, value))
+            .catch(error => {
+                console.error(error);
+                return false;
+            })
+            .finally(() => {
+                if (pending.get(key) === update) pending.delete(key);
+            });
+        pending.set(key, update);
+        return update.done;
+    }
+
+    async #writeFlag(user, key, active, position, value) {
+        const changes = {};
+        for (const old of positions) {
+            if (active && old === position) continue;
+            if (!this.#hasFlag(user, old, key)) continue;
+            changes[old.description] = globalThis._del ? {[key]: globalThis._del} : {["-=" + key]: null};
+        }
         if (active) {
-            this.on(key);
+            // DOM nodes cannot be serialized. Each client owns its registered template.
+            const stored = value instanceof HTMLElement ? true : value;
+            changes[position.description] = {[key]: stored};
         }
-    }
-
-    /**
-     * Removes the Flag
-     *
-     * @param {string} key the key
-     * @param {User} user the user
-     */
-    #removeFlag(key, user = game.user) {
-        let elementList = new Map();
-        elementList.set("-=" + key, null);
-        this.#setFlag(key, user, elementList)
-    }
-
-    /**
-     * Set the Flag on User
-     *
-     * @param {string} key the key
-     * @param {User} user a user
-     * @param {Map} elementList the element list
-     */
-    #setFlag(key, user, elementList) {
-        user.setFlag(this.#moduleName, this.#registry.getKeys().get(key).position.description, Object.fromEntries(elementList)).then(null, error => console.error(error));
-    }
-
-    /**
-     * Insert an element or a string value at a specific position
-     *
-     * @param {HTMLElement} container The container to insert the value to
-     * @param {HTMLElement} referenceNode The reference node to insert before
-     * @param {string|HTMLElement} value The value to insert
-     * @param {string} key The key for the inserted element
-     */
-    #insertValue(container, referenceNode, value, key) {
-        if (value instanceof HTMLElement) {
-            container.insertBefore(value, referenceNode);
-        } else if (typeof value === 'string') {
-            let valueElement = document.createElement('span');
-            valueElement.style.flex = "0 0 auto";
-            valueElement.textContent = value;
-            valueElement.id = key;
-            container.insertBefore(valueElement, referenceNode);
-        } else {
-            console.error("Unknown Type")
+        // Move active icons in one update so other clients never see a gap.
+        if (Object.keys(changes).length) {
+            await user.update({flags: {[this.#moduleName]: changes}});
         }
+        // preUpdateUser can cancel a write without throwing an error.
+        return this.#storedStatus(key, user) === active;
     }
 
-    render(foundry, html, options) {
-        // Compute base width when available (v12); v13 may not expose this var.
-        let width = 0;
-        try {
-            let root = getComputedStyle(document.querySelector(":root"));
-            width = parseInt((root.getPropertyValue("--players-width") || "0").replace("px", "")) || 0;
-        } catch (e) { /* ignore */ }
+    #createIcon(key, id, value) {
+        const icon = document.createElement("span");
+        icon.id = `pls-${key}-${id}`;
+        icon.dataset.playerListStatus = key;
+        icon.style.flex = "0 0 auto";
+        if (value instanceof HTMLElement) icon.append(value.cloneNode(true));
+        else if (typeof value === "string") icon.textContent = value;
+        else return null;
+        return icon;
+    }
 
-        let maxWidth = 0;
-        const major = this.#getMajorVersion();
+    render(app, html, options) {
+        const root = html[0] ?? html;
+        const major = game.release?.generation ?? Number(String(game.version).match(/\d+/)?.[0]);
+        const users = options?.users ?? game.users.contents ?? game.users;
+        const temporary = new Set(this.#registry.getToReset());
+        let extraWidth = 0;
 
-        const users = (options && options.users) || game.users?.contents || game.users;
-        for (let user of users) {
-            const userid = user.id || user._id;
-            const row = this.#findRow(html, userid);
+        for (const user of users) {
+            const id = user.id ?? user._id;
+            const row = root.querySelector(`[data-user-id="${id}"], [data-user="${id}"]`);
             if (!row) continue;
+            // Only replace our own nodes. Foundry owns the online dot and idle class.
+            row.querySelectorAll("[data-player-list-status]").forEach(node => node.remove());
+            const flags = (user.flags ?? user.data?.flags)?.[this.#moduleName];
+            if (!flags) continue;
+            const name = row.querySelector(".player-name, .user-name, .name, [data-element='user-name'], " +
+                "[data-role='user-name'], h4, .username");
+            if (!name) continue;
+            const online = major < 13 && row.querySelector(".player-active, .player-inactive, .status, [data-role='status']");
+            const beforeOnline = online || row.firstChild;
+            const afterName = name.nextSibling;
+            let rowWidth = 0;
 
-            const anchors = this.#findAnchors(row, major);
-            if (!anchors.nameEl) continue; // cannot reliably place without a name element
+            for (const [key, entry] of this.#registry.getKeys()) {
+                // A disconnected client cannot run its timeout or clear its flags.
+                if (user.active === false && temporary.has(key)) continue;
+                const position = positions.find(p => Object.hasOwn(flags[p.description] ?? {}, key));
+                if (!position) continue;
+                const stored = flags[position.description][key];
+                const value = stored === true ? entry.value : stored;
+                const icon = this.#createIcon(key, id, value);
+                if (!icon) continue;
 
-            const flag = (user.flags && user.flags["playerListStatus"]) || (user.data?.flags && user.data.flags["playerListStatus"]);
-            if (typeof flag === 'undefined') continue;
-            let afkPresent = false;
-
-            const beforeOnlineStatus = flag[PLAYERLIST.POSITIONS.BEFORE_ONLINE_STATUS.description];
-            const beforePlayername = flag[PLAYERLIST.POSITIONS.BEFORE_PLAYERNAME.description];
-            const afterPlayername = flag[PLAYERLIST.POSITIONS.AFTER_PLAYERNAME.description];
-
-            if (beforeOnlineStatus) {
-                if (major >= 13 && !this.#warnedBeforeOnlineV13) {
-                    console.warn(PLAYERLIST.WARN_BEFORE_ONLINE_STATUS);
-                    this.#warnedBeforeOnlineV13 = true;
+                if (position === POSITIONS.BEFORE_ONLINE_STATUS) {
+                    // In V13+ the ::before dot is itself a flex item with order 0.
+                    if (major >= 13) icon.style.order = "-1";
+                    beforeOnline.parentNode.insertBefore(icon, beforeOnline);
+                } else {
+                    const reference = position === POSITIONS.BEFORE_PLAYERNAME ? name : afterName;
+                    name.parentNode.insertBefore(icon, reference);
                 }
-                for (let [key, value] of new Map(Object.entries(beforeOnlineStatus))) {
-                    if (this.#shouldSkipRenderForKey(major, key)) { afkPresent = true; continue; }
-                    maxWidth = this.#updateMaxWidth(maxWidth, value);
-                    // v13: there is no inline status icon; insert at row start
-                    // v12: if a status/indicator anchor exists, place before it
-                    const reference = anchors.statusEl || row.firstChild;
-                    this.#insertValue(row, reference, value, this.#keyId(key, userid));
-                }
+                if (major < 13) rowWidth += icon.offsetWidth;
             }
-            if (beforePlayername) {
-                for (let [key, value] of new Map(Object.entries(beforePlayername))) {
-                    if (this.#shouldSkipRenderForKey(major, key)) { afkPresent = true; continue; }
-                    maxWidth = this.#updateMaxWidth(maxWidth, value);
-                    this.#insertValue(row, anchors.nameEl, value, this.#keyId(key, userid));
-                }
-            }
-            if (afterPlayername) {
-                for (let [key, value] of new Map(Object.entries(afterPlayername))) {
-                    if (this.#shouldSkipRenderForKey(major, key)) { afkPresent = true; continue; }
-                    maxWidth = this.#updateMaxWidth(maxWidth, value);
-                    // Append after the name element
-                    this.#insertAfter(anchors.nameEl, value, this.#keyId(key, userid));
-                }
-            }
-
-            // Mirror AFK to core-style "idle" class in V13. Do not affect other keys.
-            if (major >= 13) {
-                row.classList.toggle("idle", !!afkPresent);
-            }
+            extraWidth = Math.max(extraWidth, rowWidth);
         }
 
-        if (maxWidth > 0 && width > 0) {
-            html[0].style.width = (width + maxWidth) + "px";
+        if (extraWidth) {
+            const width = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--players-width"), 10);
+            if (width) root.style.width = `${width + extraWidth}px`;
         }
     }
-
-    /**
-     * Measures the width of a string in pixels when rendered in the given font.
-     *
-     * @param {string} text The text to measure.
-     * @param {string} font The CSS font declaration (e.g., "16px Arial").
-     * @returns {number} The width of the text in pixels.
-     */
-    #measureTextWidth(text, font) {
-        let canvas = document.createElement("canvas");
-        let context = canvas.getContext("2d");
-        context.font = font;
-        return context.measureText(text).width;
-    }
-
-    /**
-     * Update the maximum width if the given value's width is larger
-     *
-     * @param {number} maxWidth The current maximum width
-     * @param {string|HTMLElement} value The value to check the width of
-     * @returns {number} The updated maximum width
-     */
-    #updateMaxWidth(maxWidth, value) {
-        let width;
-        if (value instanceof HTMLElement) {
-            width = value.offsetWidth;
-        } else if (typeof value === 'string') {
-            width = this.#measureTextWidth(value, "14px Arial");
-        }
-        return Math.max(maxWidth, width);
-    }
-
-    /**
-     * Find the row element for the given user id within the rendered html
-     */
-    #findRow(html, userid) {
-        const root = html[0] || html;
-        return (
-            root.querySelector?.(`[data-user-id="${userid}"]`) ||
-            root.querySelector?.(`[data-user='${userid}']`) ||
-            null
-        );
-    }
-
-    /**
-     * Find anchors for status and name elements.
-     * V13 DOM from user: li.player > span.player-name. No inline status node.
-     * V12 DOM: varies; try legacy selectors.
-     */
-    #findAnchors(row, major) {
-        let nameEl = null;
-        let statusEl = null;
-        if (major >= 13) {
-            nameEl = row.querySelector?.("span.player-name");
-            // No dedicated status element in V13 rows; keep null to insert at start when needed.
-            statusEl = null;
-        }
-        if (!nameEl) {
-            // Fallbacks for v12 and themed installs
-            nameEl = row.querySelector?.(
-                ".player-name, .user-name, .name, [data-element='user-name'], [data-role='user-name'], h4, .username"
-            );
-        }
-        if (major < 13) {
-            statusEl = row.querySelector?.(
-                ".player-active, .player-inactive, .status, [data-role='status']"
-            ) || statusEl;
-        }
-        return { nameEl, statusEl };
-    }
-
-    /**
-     * Insert node/value right after a reference node
-     */
-    #insertAfter(referenceNode, value, key) {
-        const container = referenceNode.parentNode;
-        if (!container) return;
-        const next = referenceNode.nextSibling;
-        this.#insertValue(container, next, value, key);
-    }
-
-    /**
-     * Compose a unique element id per user/key
-     */
-    #keyId(key, userid) {
-        return `pls-${key}-${userid}`;
-    }
-
-    /**
-     * Should rendering be skipped for this key at this version? (e.g., AFK on V13)
-     * @param {number} major
-     * @param {string} key
-     * @returns {boolean}
-     */
-    #shouldSkipRenderForKey(major, key) {
-        return major >= 13 && this.#isAfkKey(key);
-    }
-
-    /**
-     * Is the provided key an AFK indicator (case-insensitive)?
-     * @param {string} key
-     * @returns {boolean}
-     */
-    #isAfkKey(key) {
-        return key?.toString().toLowerCase() === "afk";
-    }
-
-    // No generic AFK fallback detection needed for V13 per project guidance.
 }
