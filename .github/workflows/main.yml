@@ -84,6 +84,16 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: module
+          path: release-artifact
+          skip-decompress: true
+
+      - name: Extract release files
+        run: |
+          archives=(release-artifact/*)
+          [[ ${#archives[@]} -eq 1 && -f "${archives[0]}" ]]
+          for file in module.json module.zip; do
+            unzip -p "${archives[0]}" "$file" > "./$file"
+          done
 
       - name: Upload missing assets and verify existing ones on retries
         env:

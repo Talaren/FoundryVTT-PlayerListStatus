@@ -27,7 +27,8 @@
 - Avoid side effects in modules; do all Foundry hook wiring in the entry file.
 
 ## Testing Guidelines
-- No automated tests currently. Validate changes by launching Foundry and:
+- Run `node --test tests/*.test.mjs` to reproduce the module tests in the required `Test and package` check.
+- For manual verification, launch Foundry VTT with this module enabled.
   - Register a test key on `playerListStatusInit` and verify render positions.
   - Exercise API: `game.playerListStatus.on/off/status/changeValue/changePosition`.
 - If adding complex logic, consider unit tests or a minimal test harness.
@@ -42,6 +43,13 @@
 - PRs: include purpose, summary of changes, before/after screenshots or short GIF for UI, and references to issues.
 - Versioning: bump `version` in `module.json` when behavior/APIs change; update `compatibility` if applicable.
 - Keep `README.md` API examples in sync with code.
+
+## Protecting `main` and reviewing pull requests
+- Use a pull request for every change to `main`. GitHub requires verified commit signatures and blocks force pushes and deletion. These rules also apply to administrators.
+- Check the latest PR commit for successful results from GitHub Actions (`Test and package`, `Analyze actions`, `Analyze javascript-typescript`) and GitHub Advanced Security (`CodeQL`).
+- Before each merge, perform a separate code review of the final diff against `main`. Review the changes for regressions, security issues and missing tests. Recheck the diff and checks if the PR changes.
+- Report the reviewed commit, findings in order of severity with file and line references, and any untested paths. State explicitly when there are no findings and give a clear recommendation to merge or request changes.
+- GitHub requires zero approvals. Give the recommendation to the maintainer in chat and leave the merge decision to them.
 
 ## Security & Configuration Tips
 - Do not commit secrets. CI uses repository secrets for publishing.
