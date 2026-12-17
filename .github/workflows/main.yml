@@ -1,57 +1,143 @@
-name: Release Creation
+name: Test and release
 
-on: 
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   release:
     types: [published]
 
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
+    name: Test and package
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-    - uses: actions/checkout@v3.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    # Substitute the Manifest and Download URLs in the module.json
-    - name: Substitute Manifest and Download Links For Versioned Ones
-      id: sub_manifest_link_version
-      uses: microsoft/variable-substitution@v1
-      with:
-        files: 'module.json'
-      env:
-        version: ${{github.event.release.tag_name}}
-        url: https://github.com/${{github.repository}}
-        manifest: https://github.com/${{github.repository}}/releases/latest/download/module.json
-        download: https://github.com/${{github.repository}}/releases/download/${{github.event.release.tag_name}}/module.zip
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
 
-    # Create a zip file with all files required by the module to add to the release
-    - run: zip -r ./module.zip module.json LICENSE scripts/
+      - name: Run module tests
+        run: node --test --test-forbid-only tests/*.test.mjs
 
-    # Create a release for this specific version
-    - name: Update Release with Files
-      id: create_version_release
-      uses: ncipollo/release-action@v1.11.1
-      with:
-        allowUpdates: true # Set this to false if you want to prevent updating existing releases
-        name: ${{ github.event.release.name }}
-        draft: false
-        prerelease: false
-        token: ${{ secrets.GITHUB_TOKEN }}
-        artifacts: './module.json, ./module.zip'
-        tag: ${{ github.event.release.tag_name }}
-        body: ${{ github.event.release.body }}
-        
-    - name: Close Milestone with same name
-      id: close_milestone
-      uses: adlerhsieh/prepare-release@0.1.2
-      env: 
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        REPO_OWNER: 'Talaren'
-        REPO: 'FoundryVTT-PlayerListStatus'
-        IGNORE_MILESTONE_NOT_FOUND: true
+      - name: Build Foundry package
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir dist
+          jq --arg tag "$TAG" --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" '
+            .version = (if $tag == "" then .version else $tag end) |
+            .url = $url |
+            .manifest = "\($url)/releases/latest/download/module.json" |
+            .download = "\($url)/releases/download/\(.version | @uri)/module.zip"
+          ' module.json > dist/module.json
 
-    - name: Publish Module to FoundryVTT Website
-      id: publish-to-foundry-website
-      uses: cs96and/FoundryVTT-release-package@v1.0.2
-      with:
-        package-token: ${{ secrets.PACKAGE_TOKEN }}
-        manifest-url: https://github.com/${{github.repository}}/releases/download/${{github.event.release.tag_name}}/module.json
-        notes-url: https://github.com/${{github.repository}}/releases/tag/${{github.event.release.tag_name}}
+          files=(LICENSE scripts)
+          if [[ -d languages ]]; then
+            files+=(languages)
+          fi
+          git archive --format=zip --output=dist/module.zip --add-file=dist/module.json HEAD "${files[@]}"
+          unzip -tq dist/module.zip
+          jq -er '.esmodules[], .languages[]?.path' dist/module.json |
+            while IFS= read -r entry; do
+              unzip -Z1 dist/module.zip "$entry" > /dev/null
+            done
+
+      - name: Pass release files to the upload job
+        if: github.event_name == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module
+          path: |
+            dist/module.json
+            dist/module.zip
+          if-no-files-found: error
+          overwrite: true
+
+  upload:
+    name: Upload GitHub release assets
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # Attach files to the published GitHub release.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module
+
+      - name: Upload missing assets and verify existing ones on retries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          assets=$(gh api "repos/$GH_REPO/releases/$RELEASE_ID" --jq '.assets')
+          missing=()
+          for file in module.zip module.json; do
+            digest=$(jq -r --arg file "$file" '.[] | select(.name == $file) | .digest' <<< "$assets")
+            if [[ -z "$digest" ]]; then
+              missing+=("$file")
+            elif [[ "$digest" != "sha256:$(sha256sum "$file" | cut -d ' ' -f 1)" ]]; then
+              echo "::error::Existing $file differs from this build. Refusing to overwrite it."
+              exit 1
+            fi
+          done
+          for file in "${missing[@]}"; do
+            gh release upload "$TAG" "$file"
+          done
+
+  publish:
+    name: Publish stable release to Foundry VTT
+    needs: upload
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    environment:
+      name: foundry
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: cs96and/FoundryVTT-release-package@e27cef796b4dd34493c1bc29e00fc772b89715d6 # v1.0.3
+        with:
+          package-token: ${{ secrets.PACKAGE_TOKEN }}
+          manifest-url: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ github.event.release.tag_name }}/module.json
+          notes-url: ${{ github.event.release.html_url }}
+
+  milestone:
+    name: Close matching milestone
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # Close the matching milestone.
+    steps:
+      - name: Close the open milestone matching the release title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.release.name || github.event.release.tag_name }}
+        run: |
+          number=$(gh api --paginate "repos/$GITHUB_REPOSITORY/milestones?state=open&per_page=100" |
+            jq -r --arg title "$TITLE" '.[] | select(.title == $title) | .number')
+          if [[ -n "$number" ]]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/milestones/$number" -f state=closed --silent
+          fi
