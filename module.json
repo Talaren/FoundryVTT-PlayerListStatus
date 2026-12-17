@@ -12,7 +12,7 @@
 			}
 		}
 	],
-	"version": "5.0.0",
+	"version": "5.0.1",
 	"esmodules": [
 		"scripts/playerliststatus.js"
 	],
@@ -20,7 +20,7 @@
 	"download": "https://github.com/Talaren/FoundryVTT-PlayerListStatus/releases/download/5.0.0/module.zip",
 	"compatibility": {
 		"minimum": "10",
-		"verified": "14.359",
+		"verified": "14.371",
 		"maximum": "14"
 	}
 }
