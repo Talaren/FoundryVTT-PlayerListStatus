@@ -1,3 +1,14 @@
-/.idea
+# Local editor and IDE files
+/.project
+/.classpath
+/.settings/
+/.idea/
+*.iml
+/.air/
+/.vscode/
+
+# Local dependencies
+/node_modules/
+
+# Generated documentation
 /docs
-/node_modules
