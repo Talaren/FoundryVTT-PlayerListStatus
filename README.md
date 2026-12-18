@@ -21,6 +21,7 @@ Allow modules to show text or icon in the player list.
   + [changeValue](#gameplayerliststatuschangevalue)
   + [changePosition](#gameplayerliststatuschangeposition)
   + [removeKey](#registerremovekey)
+* [Development](#development)
 
 ## Player list behavior in Foundry V13 and V14
 
@@ -194,3 +195,28 @@ Remove a key
 
 key: `string` the registered key
 </details>
+
+## Development
+
+Open the cloned repository in your preferred editor. Foundry loads [scripts/playerliststatus.js](scripts/playerliststatus.js) directly, so you can start without a build step or `npm install`. Editors with EditorConfig support read the formatting rules from [.editorconfig](.editorconfig).
+
+Run the tests from the repository root with Node.js 26, the version used in CI. These tests run without Foundry.
+
+```sh
+node --test tests/*.test.mjs
+```
+
+### Try changes in Foundry
+
+1. In your Foundry user data directory, create `Data/modules/playerListStatus/` and copy `module.json`, `LICENSE` and `scripts/` into it. If the module is already installed, use a separate user data directory for testing to keep your installation intact.
+2. Enable the library in a test world. To see icons, also enable a module that registers them, such as [Player Status](https://github.com/Talaren/FoundryVTT-PlayerStatus).
+3. Join as GM and player in separate browser sessions. With Player Status enabled, type in chat and try `/afk` and `/back`. Check the icons beside the correct names in both player lists.
+
+On Linux or macOS, you can link the files instead of copying them. Run these commands from the repository root after replacing the example path. The destination must be new.
+
+```sh
+target="/path/to/FoundryVTT/Data/modules/playerListStatus"
+mkdir "$target" && ln -s "$PWD/module.json" "$PWD/LICENSE" "$PWD/scripts" "$target/"
+```
+
+After edits, refresh each client. If you copied the files, copy your changes first. Restart Foundry after editing `module.json`.
